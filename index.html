@@ -1,0 +1,243 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+  <meta charset="UTF-8" />
+  <title>Функціональний роутер</title>
+  <style>
+    body {
+      font-family: Arial, sans-serif;
+      padding: 20px;
+    }
+
+    nav a {
+      margin-right: 15px;
+      color: #1d73b7;
+      text-decoration: none;
+      font-weight: bold;
+    }
+
+    nav a:hover {
+      text-decoration: underline;
+    }
+
+    #app {
+      margin-top: 25px;
+      padding: 20px;
+      border: 1px solid #ccc;
+      border-radius: 10px;
+    }
+  </style>
+</head>
+<body>
+  <h1>SPA Demo: Функціональний роутер</h1>
+
+  <nav>
+    <a href="#/">Головна</a>
+    <a href="#/about">Про сайт</a>
+    <a href="#/users/15">Користувач 15</a>
+    <a href="#/products/books/42">Товар</a>
+    <a href="#/admin">Admin</a>
+  </nav>
+
+  <div id="app"></div>
+
+  <script>
+    // ===============================
+    // Допоміжні чисті функції
+    // ===============================
+
+    const getPath = () => location.hash.slice(1) || "/";
+
+    const splitPath = path =>
+      path.split("/").filter(Boolean);
+
+    const getParamNames = routePath =>
+      splitPath(routePath)
+        .filter(part => part.startsWith(":"))
+        .map(part => part.slice(1));
+
+    const pathToRegex = routePath => {
+      const pattern = routePath
+        .replace(/\//g, "\\/")
+        .replace(/:\w+/g, "([^\\/]+)");
+
+      return new RegExp(`^${pattern}$`);
+    };
+
+    const extractParams = (routePath, realPath) => {
+      const names = getParamNames(routePath);
+      const values = realPath.match(pathToRegex(routePath))?.slice(1) || [];
+
+      return names.reduce((params, name, index) => ({
+        ...params,
+        [name]: values[index]
+      }), {});
+    };
+
+    const isMatch = path => route =>
+      pathToRegex(route.path).test(path);
+
+    // ===============================
+    // Функціональна композиція middleware
+    // ===============================
+
+    const composeMiddleware = middlewares => handler => context =>
+      middlewares.reduceRight(
+        (next, middleware) => () => middleware(context, next),
+        () => handler(context)
+      )();
+
+    // ===============================
+    // Створення роутера
+    // ===============================
+
+    const createRouter = () => {
+      let routes = [];
+      let middlewares = [];
+
+      const addRoute = method => path => handler => {
+        routes = [
+          ...routes,
+          { method, path, handler }
+        ];
+
+        return router;
+      };
+
+      const use = middleware => {
+        middlewares = [
+          ...middlewares,
+          middleware
+        ];
+
+        return router;
+      };
+
+      const findRoute = path =>
+        routes
+          .filter(route => route.method === "GET")
+          .find(isMatch(path));
+
+      const handle = path => {
+        const route = findRoute(path);
+
+        if (!route) {
+          return "<h2>404</h2><p>Сторінку не знайдено.</p>";
+        }
+
+        const context = {
+          path,
+          route,
+          params: extractParams(route.path, path),
+          query: {},
+          user: {
+            isAdmin: false
+          }
+        };
+
+        return composeMiddleware(middlewares)(route.handler)(context);
+      };
+
+      const router = {
+        get: addRoute("GET"),
+        use,
+        handle
+      };
+
+      return router;
+    };
+
+    // ===============================
+    // Middleware
+    // ===============================
+
+    const loggerMiddleware = (context, next) => {
+      console.log("Route:", context.path);
+      console.log("Params:", context.params);
+
+      return next();
+    };
+
+    const titleMiddleware = (context, next) => {
+      const result = next();
+
+      return `
+        <section>
+          <small>Поточний маршрут: ${context.path}</small>
+          ${result}
+        </section>
+      `;
+    };
+
+    const adminMiddleware = (context, next) => {
+      if (context.path === "/admin" && !context.user.isAdmin) {
+        return `
+          <h2>Доступ заборонено</h2>
+          <p>Цей розділ доступний тільки адміністратору.</p>
+        `;
+      }
+
+      return next();
+    };
+
+    // ===============================
+    // Curried route handlers
+    // ===============================
+
+    const pageHandler = title => content => () => `
+      <h2>${title}</h2>
+      <p>${content}</p>
+    `;
+
+    const userHandler = context => `
+      <h2>Профіль користувача</h2>
+      <p>ID користувача: <strong>${context.params.id}</strong></p>
+    `;
+
+    const productHandler = context => `
+      <h2>Сторінка товару</h2>
+      <p>Категорія: <strong>${context.params.category}</strong></p>
+      <p>ID товару: <strong>${context.params.id}</strong></p>
+    `;
+
+    const adminHandler = () => `
+      <h2>Admin Panel</h2>
+      <p>Вітаємо в адміністративній панелі.</p>
+    `;
+
+    // ===============================
+    // Реєстрація роутів
+    // ===============================
+
+    const router = createRouter();
+
+    router
+      .use(loggerMiddleware)
+      .use(adminMiddleware)
+      .use(titleMiddleware)
+      .get("/")(
+        pageHandler("Головна сторінка")("Це демонстрація простого SPA роутера.")
+      )
+      .get("/about")(
+        pageHandler("Про сайт")("Роутер створено з використанням функцій вищого порядку.")
+      )
+      .get("/users/:id")(userHandler)
+      .get("/products/:category/:id")(productHandler)
+      .get("/admin")(adminHandler);
+
+    // ===============================
+    // Render SPA
+    // ===============================
+
+    const render = () => {
+      const app = document.getElementById("app");
+      const path = getPath();
+
+      app.innerHTML = router.handle(path);
+    };
+
+    window.addEventListener("hashchange", render);
+    window.addEventListener("load", render);
+  </script>
+</body>
+</html>
